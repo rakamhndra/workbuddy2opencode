@@ -29,6 +29,7 @@ import { readEnvSafe } from "./env-helpers.js";
 import { classifyUpstreamError, extractUpstreamId } from "./errors.js";
 import { errorMessage, logPlugin, logWarn } from "./log.js";
 import { getModelDefinition, OFFLINE_MODEL_ID, type WorkBuddyModelDefinition } from "./models.js";
+import { failoverKinds } from "./pool.js";
 import {
   applyNeutralSystem,
   promptDegradeActive,
@@ -370,7 +371,7 @@ export class WorkBuddyLanguageModel implements LanguageModelV3 {
     else signal?.addEventListener("abort", abort, { once: true });
     const detachAbort = () => signal?.removeEventListener("abort", abort);
 
-    const credentials = await resolveWorkBuddyCredentials(this.providerOptions);
+    let credentials = await resolveWorkBuddyCredentials(this.providerOptions);
     const { body, warnings } = buildRequestBody(
       this.modelId,
       options,
@@ -386,46 +387,41 @@ export class WorkBuddyLanguageModel implements LanguageModelV3 {
       logPlugin("chat: degrade period active -- neutral system prompt applied");
     }
     let opened: { response: Response; url: string };
-    try {
-      opened = await this.openRequest(credentials, body, abortController);
-    } catch (error) {
-      detachAbort();
-      throw error;
-    }
-    if (!opened.response.ok) {
-      detachAbort();
+    for (let attempt = 0; ; attempt++) {
+      try {
+        opened = await this.openRequest(credentials, body, abortController);
+      } catch (error) {
+        detachAbort();
+        throw error;
+      }
+      if (opened.response.ok) break;
       const status = opened.response.status;
       const text = await opened.response.text().catch(() => "");
+      const cls = classifyUpstreamError(status, text);
+      // Account-shaped failure: hand the request to the next usable pool
+      // account. Bounded by `attempt`, and only for kinds the upstream rejects
+      // before inference (see pool.failoverKinds), so nothing is billed twice.
+      if (attempt < 8 && failoverKinds().has(cls.kind) && (await this.tryPoolFailover(cls.kind))) {
+        credentials = await resolveWorkBuddyCredentials(this.providerOptions).catch(
+          () => credentials,
+        );
+        continue;
+      }
       // One credential renewal on a rejection a fresh token can cure
       // (revoked/rotated access token), then replay the request once.
       if (status === 401 || status === 403) {
         const renewed = await this.renew(credentials).catch(() => undefined);
         if (renewed) {
           logPlugin("chat: credential rejected -- renewed and replaying once");
-          try {
-            const retry = await this.openRequest(renewed, body, abortController);
-            if (retry.response.ok) {
-              return this.streamOf(retry.response, body, warnings, detachAbort);
-            }
-            detachAbort();
-            throwWorkBuddyApiError(
-              retry.response.status,
-              retry.url,
-              await retry.response.text().catch(() => ""),
-              this.providerOptions,
-            );
-          } catch (retryError) {
-            detachAbort();
-            throw retryError;
-          }
+          credentials = renewed;
+          continue;
         }
       }
       // Content-policy interception is a system-prompt fingerprint false
       // positive most of the time: same request, neutral system prompt, one
       // retry. A second block means the user content itself tripped review --
       // surfaced verbatim, never retried again.
-      const kind = classifyUpstreamError(status, text).kind;
-      if (kind === "content_blocked" && !degraded && !promptFallbackDisabled()) {
+      if (cls.kind === "content_blocked" && !degraded && !promptFallbackDisabled()) {
         triggerPromptDegrade();
         applyNeutralSystem(body as { messages: SanitizableMessage[] });
         logPlugin(
@@ -448,6 +444,7 @@ export class WorkBuddyLanguageModel implements LanguageModelV3 {
           throw retryError;
         }
       }
+      detachAbort();
       throwWorkBuddyApiError(status, opened.url, text, this.providerOptions);
     }
     return this.streamOf(opened.response, body, warnings, detachAbort);
@@ -463,6 +460,25 @@ export class WorkBuddyLanguageModel implements LanguageModelV3 {
       logWarn(`chat: renewal failed (${errorMessage(error)})`);
       return undefined;
     }
+  }
+
+  /**
+   * Account-shaped failure: ask the pool for the next usable account and swap
+   * this request's credential to it. Returns false when the pool is off/absent
+   * or has no other usable account, so the caller falls through to the normal
+   * error handling. The host's active credential is never touched.
+   */
+  private async tryPoolFailover(kind: string): Promise<boolean> {
+    const pool = this.providerOptions.pool;
+    if (!pool) return false;
+    const next = await pool.next(pool.credentialID, kind).catch(() => undefined);
+    if (!next) return false;
+    this.providerOptions.apiKey = next.apiKey;
+    this.providerOptions.userID = next.userID;
+    this.providerOptions.baseUrl = next.baseUrl;
+    pool.credentialID = next.credentialID;
+    logPlugin(`chat: failover to ${next.credentialID} after ${kind}`);
+    return true;
   }
 
   private async openRequest(

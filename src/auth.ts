@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
@@ -13,6 +13,7 @@ import {
   type WBRegion,
   WORKBUDDY_AUTH_FILE_ENV,
   WORKBUDDY_BASE_URL_ENV,
+  WORKBUDDY_CLIENT_VERSION,
   WORKBUDDY_CN_TOKEN_ENV,
   WORKBUDDY_CN_UID_ENV,
   WORKBUDDY_INTL_BASE,
@@ -52,6 +53,20 @@ export interface WorkBuddyProviderOptions {
   deviceToken?: string;
   /** Explicit .../native/turing-sdk directory for the desktop Turing SDK. */
   turingSdkDir?: string;
+  /**
+   * Present only when the account pool selected this request's account. The
+   * language model calls `next(failedID, kind)` to obtain the next account's
+   * token on an account-shaped failure. Absent = single-account behavior.
+   */
+  pool?: {
+    credentialID: string;
+    next(
+      failedID: string,
+      kind: string,
+    ): Promise<
+      { apiKey: string; userID?: string; baseUrl?: string; credentialID: string } | undefined
+    >;
+  };
 }
 
 function optionalString(value: unknown): string | undefined {
@@ -378,25 +393,89 @@ function browserHeaders(base: string): Record<string, string> {
   };
 }
 
+/**
+ * A per-install random salt used to derive the official client's "virtual"
+ * device identifiers (`X-Machine-ID` / `X-Session-ID`).
+ *
+ * The international gateway accepts those ids as opaque, well-formed values but
+ * refuses chat requests that omit the pair entirely (business code 11128,
+ * "channel verification failed"). The desktop harness DSH derives them from a
+ * local salt rather than minting a Turing `X-Device-Token`; this is the same
+ * idea, kept in opencode's own config dir so it survives upgrades and does not
+ * depend on the DSH install.
+ */
+const DEVICE_NAMESPACE = "opencode-workbuddy-connect/device/v1";
+const DEVICE_SALT_FILE = "workbuddy-device-salt";
+
+export function configDir(): string {
+  return join(readEnvSafe("XDG_CONFIG_HOME") || join(homedir(), ".config"), "opencode");
+}
+
+function deviceSalt(): string {
+  const file = join(configDir(), DEVICE_SALT_FILE);
+  try {
+    const existing = readFileSync(file, "utf8").trim();
+    if (/^[0-9a-f]{64}$/u.test(existing)) return existing;
+  } catch {
+    // Absent, or unreadable: fall through and make a fresh salt.
+  }
+  const salt = crypto.randomBytes(32).toString("hex");
+  try {
+    mkdirSync(configDir(), { recursive: true });
+    writeFileSync(file, salt, { mode: 0o600 });
+  } catch (error) {
+    logWarn(`auth: could not persist device salt (${errorMessage(error)})`);
+  }
+  return salt;
+}
+
+function deriveDeviceId(uid: string, purpose: string, salt: string): string {
+  if (uid === "" || salt === "") return "";
+  return crypto
+    .createHash("sha256")
+    .update(`${DEVICE_NAMESPACE}\0${salt}\0${purpose}\0${uid}`, "utf8")
+    .digest("hex")
+    .slice(0, 36);
+}
+
 /** The header set a chat (or billing) request must carry. */
 export function chatHeaders(
   cred: WorkBuddyCredentials,
   options: WorkBuddyProviderOptions = {},
 ): Record<string, string> {
   const base = baseUrlFor(cred, options);
+  // The gateway's "official client" gate wants a WorkBuddy attribution set plus
+  // a conversation identity triple, not just the browser-ish headers. Values
+  // are opaque; only shape and presence are checked.
+  const salt = deviceSalt();
+  const machine = deriveDeviceId(cred.uid, "machine", salt);
+  const session = deriveDeviceId(cred.uid, "session", salt);
+  const conversationRequestId = crypto.randomUUID();
   return {
     Accept: "application/json, text/plain, */*",
     "X-Requested-With": "XMLHttpRequest",
     Origin: base,
     Referer: `${base}/`,
     "User-Agent": USER_AGENT,
+    "Accept-Language": base.includes("workbuddy.cn") ? "zh-CN" : "en-US",
+    "X-CodeBuddy-Request": "1",
     Authorization: `Bearer ${cred.accessToken}`,
     ...(cred.uid === "" ? { "X-No-User-Id": "1" } : { "X-User-Id": cred.uid }),
     ...(cred.enterpriseId
       ? { "X-Enterprise-Id": cred.enterpriseId }
       : { "X-No-Enterprise-Id": "1" }),
     ...(cred.domain === "" ? { "X-No-Department-Info": "1" } : { "X-Domain": cred.domain }),
-    "X-Product": "SaaS",
+    "X-Agent-Purpose": "conversation",
+    "X-IDE-Name": "WorkBuddy",
+    "X-IDE-Type": "WorkBuddy",
+    "X-IDE-Version": WORKBUDDY_CLIENT_VERSION,
+    "X-Product": "WorkBuddy",
+    ...(machine === "" ? {} : { "X-Machine-ID": machine }),
+    ...(session === "" ? {} : { "X-Session-ID": session }),
+    "X-Conversation-ID": crypto.randomUUID(),
+    "X-Conversation-Request-ID": conversationRequestId,
+    "X-Conversation-Message-ID": crypto.randomUUID(),
+    "X-Request-ID": conversationRequestId,
   };
 }
 

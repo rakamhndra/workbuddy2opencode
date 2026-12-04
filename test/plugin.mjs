@@ -19,14 +19,14 @@ const check = (cond, msg) => {
 // --- no-auth pass: neither region logged in -------------------------------
 
 // --- intl kill switch -------------------------------------------------------
-// The international integration point is DISABLED by default (the upstream
-// device-token gate makes chat impossible without the desktop app). It must
-// register no provider, no auth and no tools -- and it must come back with
-// WORKBUDDY_ENABLE_INTL=1.
+// Intl is ON by default in this fork (the virtual device headers satisfy the
+// gateway gate). WORKBUDDY_ENABLE_INTL=0 is the kill switch: it must register
+// no provider, no auth and no tools -- and =1 (the default) brings it back.
 {
   process.env.WORKBUDDY_AUTH_FILE = "/nonexistent/workbuddy-test/no-such-file.info";
   delete process.env.WORKBUDDY_TOKEN;
   delete process.env.WORKBUDDY_CN_TOKEN;
+  process.env.WORKBUDDY_ENABLE_INTL = "0";
 
   const disabled = definePlugin("intl");
   const hooks = await disabled.server({ project: {}, client: {} }, {});
@@ -34,10 +34,13 @@ const check = (cond, msg) => {
   await hooks.config?.(cfg);
   check(
     !hooks.config && Object.keys(cfg.provider).length === 0,
-    "disabled intl must register no config provider",
+    "WORKBUDDY_ENABLE_INTL=0 must register no config provider",
   );
-  check(!hooks.auth, "disabled intl must not offer auth");
-  check(!hooks.tool || Object.keys(hooks.tool).length === 0, "disabled intl must not offer tools");
+  check(!hooks.auth, "WORKBUDDY_ENABLE_INTL=0 must not offer auth");
+  check(
+    !hooks.tool || Object.keys(hooks.tool).length === 0,
+    "WORKBUDDY_ENABLE_INTL=0 must not offer tools",
+  );
 
   process.env.WORKBUDDY_ENABLE_INTL = "1";
   const revived = definePlugin("intl");

@@ -15,6 +15,7 @@ const OFFLINE = [
   "stream.mjs",
   "device-token.mjs",
   "errors.mjs",
+  "pool.mjs",
   "dsml.mjs",
   "sanitize.mjs",
   "growth.mjs",

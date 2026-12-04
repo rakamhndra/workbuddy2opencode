@@ -143,6 +143,10 @@ const stderrOf = (env) => {
 // 5. The v1 server hook installs the real sink before anything logs.
 {
   const { definePlugin } = await import("../dist/index.js");
+  // Deterministic full-registration path: a dummy CN token flips setupDecision
+  // to "authenticated" and discovery is disabled above, so no network is used.
+  process.env.WORKBUDDY_CN_TOKEN = "test.header.payload";
+  process.env.WORKBUDDY_CN_UID = "100000000001";
   const logged = [];
   const client = {
     app: {
@@ -156,6 +160,8 @@ const stderrOf = (env) => {
   const cfg = { provider: {} };
   await hooks.config(cfg);
   await new Promise((resolve) => setTimeout(resolve, 10));
+  delete process.env.WORKBUDDY_CN_TOKEN;
+  delete process.env.WORKBUDDY_CN_UID;
   console.log(
     `via server(): ${logged.length} entr${logged.length === 1 ? "y" : "ies"} to the log file`,
   );

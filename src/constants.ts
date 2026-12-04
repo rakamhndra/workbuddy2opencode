@@ -170,6 +170,25 @@ export const BILLING_DISABLE_ENV = "WORKBUDDY_DISABLE_BILLING";
  */
 export const INTL_ENABLE_ENV = "WORKBUDDY_ENABLE_INTL";
 
+/**
+ * Account-pool kill switch. `WORKBUDDY_POOL=0` disables automatic account
+ * selection and failover, restoring the single-active-account behavior. Any
+ * other value (or unset) leaves the pool on.
+ */
+export const POOL_DISABLE_ENV = "WORKBUDDY_POOL";
+
+/** Non-secret pool state: exclusions, cooldowns, cached quota (no tokens). */
+export const POOL_STORE_NAME = "workbuddy-pool.json";
+
+/** How long a quota read stays fresh before the pool re-reads it. */
+export const POOL_QUOTA_TTL_MS = 5 * 60_000;
+
+/** Credits expiring within this window are spent first (DSH parity). */
+export const POOL_AT_RISK_WINDOW_MS = 72 * 3_600_000;
+
+/** Default cooldown when the upstream gives no reset time. */
+export const POOL_DEFAULT_COOLDOWN_MS = 30 * 60_000;
+
 /** Business code meaning "already checked in today" -- success-shaped, not a fault. */
 export const CHECKIN_ALREADY_CODE = 10001;
 /** Second observed already-checked-in code (reference: 10001/14001). */

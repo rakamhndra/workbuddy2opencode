@@ -809,14 +809,15 @@ function legacyHooks(options?: WorkBuddyPluginOptions): Hooks {
 export type WorkBuddyRegion = "intl" | "cn";
 
 /**
- * International kill switch. The intl endpoint now rejects chat without the
- * Turing device token (code 11128), which only the Windows/macOS desktop app
- * can mint -- so on this machine the intl integration point is disabled by
- * default: no provider, no auth entry, no tools, zero network calls. Set
- * WORKBUDDY_ENABLE_INTL=1 to bring it back (e.g. on a desktop-app machine).
+ * International kill switch. Historically the intl endpoint rejected chat
+ * without a Turing device token (code 11128), so it was off by default. Chat
+ * now passes the gateway's official-client gate with the virtual
+ * `X-Machine-ID` / `X-Session-ID` pair and conversation identity triple that
+ * `chatHeaders()` sends, so intl is on unless explicitly disabled with
+ * WORKBUDDY_ENABLE_INTL=0.
  */
 function intlEnabled(): boolean {
-  return readEnvSafe(INTL_ENABLE_ENV) === "1";
+  return readEnvSafe(INTL_ENABLE_ENV) !== "0";
 }
 
 /**

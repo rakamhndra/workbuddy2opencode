@@ -12,6 +12,7 @@
 
 import { Plugin } from "@opencode/plugin";
 import {
+  configDir,
   hasWorkBuddyCredentials,
   pollPluginCredential,
   resolveWorkBuddyCredentials,
@@ -22,6 +23,7 @@ import {
 import { refreshModelCatalogue } from "./catalogue.js";
 import {
   INTL_ENABLE_ENV,
+  POOL_DISABLE_ENV,
   PROVIDER_ID_CN,
   USER_AGENT,
   type WBRegion,
@@ -37,6 +39,17 @@ import {
 import { WorkBuddyLanguageModel } from "./language-model.js";
 import { errorMessage, logInfo, logPlugin } from "./log.js";
 import { defaultModelID, displayName, modelTable } from "./models.js";
+import {
+  loadState,
+  type PoolAccount,
+  type PoolState,
+  pickAccount,
+  rankAccounts,
+  recordFailure,
+  refreshQuotas,
+  resolvePoolAccounts,
+  saveState,
+} from "./pool.js";
 import { fetchQuota, formatQuota } from "./quota.js";
 import { formatClosureReport, formatTasksReport } from "./reports.js";
 
@@ -68,7 +81,9 @@ function optionString(options: Options | undefined, key: string): string | undef
 }
 
 function intlEnabled(): boolean {
-  return process.env[INTL_ENABLE_ENV] === "1";
+  // Default ON: the gateway gate is satisfied by the virtual device headers
+  // chatHeaders() sends (see auth.ts). WORKBUDDY_ENABLE_INTL=0 opts out.
+  return process.env[INTL_ENABLE_ENV] !== "0";
 }
 
 // The offline placeholder model: selecting it reports the login instructions.
@@ -347,6 +362,7 @@ function toolSpecs(region: Region, options: Options | undefined) {
 }
 
 function registerToolsV2(ctx: V2Context, region: Region, options: Options | undefined): void {
+  const id = region.providerID;
   void ctx.tool
     .transform((tools) => {
       for (const spec of toolSpecs(region, options)) {
@@ -361,8 +377,87 @@ function registerToolsV2(ctx: V2Context, region: Region, options: Options | unde
             (await spec.run(input as never)) as never,
         } as never);
       }
+      tools.add({
+        name: `${id.replace(/-/g, "_")}_pool`,
+        description:
+          `Inspect and manage the ${region.providerName} account pool (automatic account selection). ` +
+          "`op=list` shows every connected account with credits, status and which one serves; " +
+          "`op=exclude`/`op=include` with `account` toggles membership; `op=refresh` re-reads quota; " +
+          "`op=switch` with `account` changes the host's active account.",
+        input: {
+          type: "object",
+          properties: {
+            op: { type: "string", enum: ["list", "exclude", "include", "refresh", "switch"] },
+            account: { type: "string", description: "credential id or account label" },
+          },
+          additionalProperties: false,
+        } as never,
+        options: { codemode: false },
+        execute: async (input: Record<string, unknown>) =>
+          (await runPoolTool(ctx, region, input)) as never,
+      } as never);
     })
     .catch((error) => logInfo(`v2 tool: registration failed (${errorMessage(error)})`));
+}
+
+/** Backing implementation of the `*_pool` tool. Read-only except exclude/switch. */
+async function runPoolTool(
+  ctx: V2Context,
+  region: Region,
+  input: Record<string, unknown>,
+): Promise<{ content: string }> {
+  const id = region.providerID;
+  const op = typeof input.op === "string" ? input.op : "list";
+  const ref = typeof input.account === "string" ? input.account : undefined;
+  const dir = configDir();
+  const state = loadState(dir);
+  const accounts = await resolvePoolAccounts(ctx, id).catch(() => [] as PoolAccount[]);
+  const match = (needle?: string) =>
+    accounts.find((a) => a.credentialID === needle || a.label === needle);
+
+  if (op === "exclude" || op === "include") {
+    const a = match(ref);
+    if (!a) return { content: `account not found: ${ref ?? "(none)"}` };
+    const set = new Set(state.exclude);
+    if (op === "exclude") set.add(a.credentialID);
+    else set.delete(a.credentialID);
+    state.exclude = [...set];
+    saveState(state, dir);
+    return { content: `${op}d ${a.label} (${a.credentialID})` };
+  }
+  if (op === "switch") {
+    const a = match(ref);
+    if (!a) return { content: `account not found: ${ref ?? "(none)"}` };
+    await ctx.credential.activate({ credentialID: a.credentialID });
+    return { content: `activated ${a.label} (${a.credentialID})` };
+  }
+  if (op === "refresh") {
+    for (const a of accounts) a.checkedAtMs = 0;
+  }
+  await refreshQuotas(accounts, state, region.region, Date.now());
+  saveState(state, dir);
+
+  const now = Date.now();
+  const ranked = rankAccounts(accounts, state, now);
+  const serve = pickAccount(accounts, state, now);
+  const head =
+    `pool[${region.region}]: ${accounts.length} account(s) · ` +
+    `${process.env[POOL_DISABLE_ENV] === "0" ? "OFF" : "ON"} · ` +
+    `serving ${serve ? serve.label : "(active connection)"}`;
+  const lines = ranked.map((a) => {
+    const st = state.accounts[a.credentialID];
+    const flags = [
+      state.exclude.includes(a.credentialID) ? "excluded" : "",
+      serve?.credentialID === a.credentialID ? "SERVING" : "",
+      st && st.status !== "ok" ? st.status : "",
+      st && st.retryAtMs > now ? `retry@${new Date(st.retryAtMs).toISOString()}` : "",
+    ]
+      .filter(Boolean)
+      .join(", ");
+    const credits = a.remain >= 0 ? String(a.remain) : "?";
+    return `- ${a.label} [${a.credentialID.slice(0, 12)}] ${credits} credits${flags ? ` · ${flags}` : ""}`;
+  });
+  return { content: `${head}\n${lines.join("\n")}` };
 }
 
 // ---------------------------------------------------------------------------
@@ -500,28 +595,72 @@ export async function setupV24(ctx: V2Context, region: Region): Promise<() => vo
     "language",
     async (event) => {
       if (event.model.providerID !== id) return;
-      const connection = await connectionOptions(ctx, id).catch(
-        () => ({}) as WorkBuddyProviderOptions,
-      );
       const modelID =
         (event.model as { api?: { id?: string } }).api?.id ?? String(event.model.modelID);
       // The host's auth loader injects the opencode-level credential into
-      // event.options; that copy is never refreshed by the host, so it can be
-      // stale while the plugin's own store holds a fresh one. The connection
-      // copy wins over the host copy (same origin, explicit), and
-      // usableApiKey() drops any expired JWT so
-      // resolveWorkBuddyCredentials picks the freshest credential itself.
-      event.language = createWorkBuddyFor(
-        { ...((event.options ?? {}) as Options), ...connection },
-        region,
-        modelID,
-      ) as never;
+      // event.options; that copy is never refreshed by the host. Start from
+      // host + active-connection options, then let the pool override the
+      // credential with the account it ranked first for this request.
+      const base: Options = {
+        ...((event.options ?? {}) as Options),
+        ...(await connectionOptions(ctx, id).catch(() => ({}) as WorkBuddyProviderOptions)),
+      };
+      if (process.env[POOL_DISABLE_ENV] !== "0") {
+        try {
+          const state = loadState(configDir());
+          const accounts = await resolvePoolAccounts(ctx, id);
+          await refreshQuotas(accounts, state, region.region, Date.now());
+          const chosen = pickAccount(accounts, state, Date.now());
+          if (chosen) applyPoolPick(base, chosen, ctx, id, state);
+        } catch (error) {
+          logPlugin(`pool: selection failed, using active connection (${errorMessage(error)})`);
+        }
+      }
+      event.language = createWorkBuddyFor(base, region, modelID) as never;
     },
     { providerID: id },
   );
 
   registerToolsV2(ctx, region, options);
   return () => undefined;
+}
+
+/**
+ * Override the request's credential with the pool's chosen account and attach
+ * the failover handle the language model calls on an account-shaped error. The
+ * host's active credential is never mutated.
+ */
+function applyPoolPick(
+  base: Options,
+  chosen: PoolAccount,
+  ctx: V2Context,
+  id: string,
+  state: PoolState,
+): void {
+  base.apiKey = chosen.token;
+  if (chosen.userID) base.userID = chosen.userID;
+  if (chosen.baseUrl) base.baseUrl = chosen.baseUrl;
+  base.pool = {
+    credentialID: chosen.credentialID,
+    next: async (failedID: string, kind: string) => {
+      recordFailure(state, failedID, kind, Date.now(), 0);
+      try {
+        saveState(state, configDir());
+      } catch (error) {
+        logPlugin(`pool: could not persist failure state (${errorMessage(error)})`);
+      }
+      const accounts = await resolvePoolAccounts(ctx, id).catch(() => [] as PoolAccount[]);
+      const next = pickAccount(accounts, state, Date.now());
+      if (!next) return undefined;
+      logPlugin(`pool: failover ${failedID} -> ${next.credentialID} after ${kind}`);
+      return {
+        apiKey: next.token,
+        userID: next.userID,
+        baseUrl: next.baseUrl,
+        credentialID: next.credentialID,
+      };
+    },
+  };
 }
 
 function createWorkBuddyFor(

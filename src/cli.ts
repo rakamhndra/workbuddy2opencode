@@ -8,7 +8,7 @@
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { configDir, resolveWorkBuddyCredentials, type WorkBuddyProviderOptions } from "./auth.js";
-import { type WBRegion, WORKBUDDY_INTL_BASE } from "./constants.js";
+import { CN_STORE_NAME, type WBRegion, WORKBUDDY_INTL_BASE } from "./constants.js";
 import { loadState } from "./pool.js";
 import { fetchQuota, formatQuota } from "./quota.js";
 
@@ -40,7 +40,7 @@ function version(): string {
 }
 
 function regionOptions(region: WBRegion): WorkBuddyProviderOptions {
-  return region === "cn" ? { storeName: "workbuddy-cn-auth.json" } : {};
+  return region === "cn" ? { storeName: CN_STORE_NAME } : {};
 }
 
 async function cmdStatus(): Promise<number> {
@@ -103,6 +103,10 @@ function cmdLogin(): number {
   const child = spawn("opencode", ["auth", "login", "workbuddy"], {
     stdio: "inherit",
     shell: process.platform === "win32",
+  });
+  child.on("error", (error) => {
+    console.error(`login failed: could not run "opencode" (${(error as Error).message})`);
+    process.exit(1);
   });
   child.on("exit", (code) => process.exit(code ?? 0));
   return 0;

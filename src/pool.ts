@@ -8,7 +8,7 @@
 // The pool NEVER writes tokens to disk and NEVER mutates the host's active
 // credential. It injects a chosen account's token into the request it builds.
 
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { configDir } from "./auth.js";
 import {
@@ -18,6 +18,7 @@ import {
   POOL_STORE_NAME,
   type WBRegion,
 } from "./constants.js";
+import { writeJsonAtomic } from "./env-helpers.js";
 import { errorMessage, logPlugin } from "./log.js";
 import { fetchQuota } from "./quota.js";
 
@@ -125,7 +126,9 @@ export function rankAccounts(accounts: PoolAccount[], s: PoolState, now: number)
     const li = orderIndex.get(l.credentialID) ?? Number.POSITIVE_INFINITY;
     const ri = orderIndex.get(r.credentialID) ?? Number.POSITIVE_INFINITY;
     if (li !== ri) return li - ri;
-    return l.credentialID < r.credentialID ? -1 : l.credentialID > r.credentialID ? 1 : 0;
+    if (l.credentialID < r.credentialID) return -1;
+    if (l.credentialID > r.credentialID) return 1;
+    return 0;
   });
 }
 
@@ -161,13 +164,17 @@ export function applyQuota(
   now: number,
 ): void {
   const prev = s.accounts[credentialID];
+  // A quota read only reflects the credit axis. Do not let it clear a cooldown
+  // written by a recent account-shaped failure (rate limit, model blocked),
+  // or that account is retried on the very next request.
+  const stillCooling = prev !== undefined && prev.retryAtMs > now;
   s.accounts[credentialID] = {
     ...(prev ?? { status: "ok" as PoolStatus, retryAtMs: 0 as number }),
-    status: q.remain === 0 ? "out-of-credit" : "ok",
+    status: q.remain === 0 ? "out-of-credit" : stillCooling ? prev.status : "ok",
     remain: q.remain,
     soonestExpiryMs: q.soonestExpiryMs,
     checkedAtMs: now,
-    retryAtMs: q.remain === 0 ? (prev?.retryAtMs ?? 0) : 0,
+    retryAtMs: stillCooling ? prev.retryAtMs : 0,
   };
 }
 
@@ -251,10 +258,7 @@ export function loadState(dir = configDir()): PoolState {
 }
 
 export function saveState(s: PoolState, dir = configDir()): void {
-  const file = join(dir, POOL_STORE_NAME);
-  const tmp = `${file}.tmp`;
-  writeFileSync(tmp, JSON.stringify(s, null, 2));
-  renameSync(tmp, file);
+  writeJsonAtomic(join(dir, POOL_STORE_NAME), s);
 }
 
 /**
@@ -267,6 +271,7 @@ export async function refreshQuotas(
   s: PoolState,
   region: WBRegion,
   now: number,
+  force = false,
 ): Promise<void> {
   await Promise.all(
     accounts.map(async (a) => {
@@ -276,7 +281,7 @@ export async function refreshQuotas(
         a.soonestExpiryMs = cached.soonestExpiryMs;
         a.checkedAtMs = cached.checkedAtMs;
       }
-      if (a.checkedAtMs !== 0 && now - a.checkedAtMs < POOL_QUOTA_TTL_MS) return;
+      if (!force && a.checkedAtMs !== 0 && now - a.checkedAtMs < POOL_QUOTA_TTL_MS) return;
       try {
         const report = await fetchQuota(region, {
           apiKey: a.token,

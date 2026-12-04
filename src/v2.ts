@@ -431,10 +431,8 @@ async function runPoolTool(
     await ctx.credential.activate({ credentialID: a.credentialID });
     return { content: `activated ${a.label} (${a.credentialID})` };
   }
-  if (op === "refresh") {
-    for (const a of accounts) a.checkedAtMs = 0;
-  }
-  await refreshQuotas(accounts, state, region.region, Date.now());
+  const force = op === "refresh";
+  await refreshQuotas(accounts, state, region.region, Date.now(), force);
   saveState(state, dir);
 
   const now = Date.now();
@@ -610,6 +608,11 @@ export async function setupV24(ctx: V2Context, region: Region): Promise<() => vo
           const state = loadState(configDir());
           const accounts = await resolvePoolAccounts(ctx, id);
           await refreshQuotas(accounts, state, region.region, Date.now());
+          try {
+            saveState(state, configDir());
+          } catch (error) {
+            logPlugin(`pool: could not persist quota cache (${errorMessage(error)})`);
+          }
           const chosen = pickAccount(accounts, state, Date.now());
           if (chosen) applyPoolPick(base, chosen, ctx, id, state);
         } catch (error) {
@@ -638,7 +641,7 @@ function applyPoolPick(
   state: PoolState,
 ): void {
   base.apiKey = chosen.token;
-  if (chosen.userID) base.userID = chosen.userID;
+  base.userID = chosen.userID;
   if (chosen.baseUrl) base.baseUrl = chosen.baseUrl;
   base.pool = {
     credentialID: chosen.credentialID,

@@ -387,6 +387,9 @@ export class WorkBuddyLanguageModel implements LanguageModelV3 {
       logPlugin("chat: degrade period active -- neutral system prompt applied");
     }
     let opened: { response: Response; url: string };
+    // Bound the token-renewal replay: a refresh endpoint that keeps returning a
+    // token the gateway rejects must fall through to the error, not loop.
+    let renewals = 0;
     for (let attempt = 0; ; attempt++) {
       try {
         opened = await this.openRequest(credentials, body, abortController);
@@ -409,9 +412,10 @@ export class WorkBuddyLanguageModel implements LanguageModelV3 {
       }
       // One credential renewal on a rejection a fresh token can cure
       // (revoked/rotated access token), then replay the request once.
-      if (status === 401 || status === 403) {
+      if ((status === 401 || status === 403) && renewals < 1) {
         const renewed = await this.renew(credentials).catch(() => undefined);
         if (renewed) {
+          renewals += 1;
           logPlugin("chat: credential rejected -- renewed and replaying once");
           credentials = renewed;
           continue;

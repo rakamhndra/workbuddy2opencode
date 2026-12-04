@@ -161,6 +161,18 @@ const acct = (id, remain, soonestExpiryMs = 0, tokenExp = 0) => ({
     "oauth access token and metadata used",
   );
 }
+// a quota read must not clear a live failure cooldown
+{
+  const s = emptyState();
+  recordFailure(s, "r", "rate_limited", NOW, NOW + 10 * 60_000);
+  applyQuota(s, "r", { remain: 50, soonestExpiryMs: 0 }, NOW);
+  check(
+    s.accounts.r.status === "rate-limited" && s.accounts.r.retryAtMs === NOW + 10 * 60_000,
+    "quota read keeps a live cooldown",
+  );
+  applyQuota(s, "r", { remain: 0, soonestExpiryMs: 0 }, NOW);
+  check(s.accounts.r.status === "out-of-credit", "zero balance wins over the cooldown status");
+}
 
 if (fail) console.log(`\n${fail} failure(s)`);
 process.exit(fail === 0 ? 0 : 1);

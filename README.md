@@ -276,6 +276,7 @@ Each integration point ships three agent-visible tools, named after the provider
 | `_account` | Resolved provider, uid, expiry, base URL and credential source — never the token value. *"which WorkBuddy account is active?"* |
 | `_quota` | Remaining credits across every active grant: per-package remain/total, expiry, and which one expires first. *"how much quota do I have left?"* |
 | `_checkin` | CN: claims the daily check-in grant (idempotent — a second call reports `already`). International: claims the pending **Growth Buddy** activity reward; reports `none` and sends no claim when nothing is pending. |
+| `_pool` | Lists every connected account with credits/status and which one serves now; `op=exclude`/`include` toggles membership, `op=refresh` re-reads quota, `op=switch` changes the host's active account. |
 
 The balance endpoint wraps one level deeper than chat (`data.Response.Data.Accounts`) and each row is a **grant instance**, not a package — repeated top-ups and daily check-ins each mint their own row with its own expiry, which is why an expiring-soon row is worth showing separately from your total.
 
@@ -296,6 +297,21 @@ The two regions grant credits differently, and `_checkin` follows each one:
 This isolation is not just claimed, it is tested: `test/quota.mjs` injects a transport failure, an HTTP 500, an HTML login wall served at `200`, an emptied payload, a vanished campaign (`404`) and a credential-less environment, and asserts on each one that the billing functions *return* a failure instead of throwing, that the credential file is byte-for-byte unchanged, and that with every billing request throwing the plugin still registers its tools and answers non-billing calls normally.
 
 The one case worth knowing about: a `200` response that carries **no gateway business code** is treated as a failure, not a success. An HTML page or a proxy interstitial would otherwise read as "check-in claimed" and silently report credits you never got.
+
+### Account pool (multi-account)
+
+When more than one WorkBuddy account is connected (`opencode auth login workbuddy` again, or `opencode auth import`), the plugin picks who serves **each request** instead of always using the host's one active account:
+
+- **Ranking**: usable accounts first, then credits that expire soonest (within 72h) are spent first, then the larger balance, then the fresher token. Ties fall back to a manual `order`, then the credential id.
+- **Failover**: on an account-shaped upstream failure — credit exhausted (`14018`/402), rate limit (`429`), a model this account cannot buy (`11102`) — the request is retried against the next ranked account. Generic 5xx, auth errors and channel-check failures do **not** trigger a switch, so nothing is billed twice.
+- **Read-only ranking**: credits are read through the same balance endpoint `_quota` uses; the snapshot is cached for 5 minutes. No credit is spent to rank.
+- **No token is written to the pool file**: it stores only exclusions, cooldowns and the cached numbers (`~/.config/opencode/workbuddy-pool.json`). Tokens are read from the host each request.
+
+Manage it with the `_pool` tool (see above). The manual `opencode auth switch workbuddy` still works and is unaffected; the pool never rewrites your saved selection.
+
+| Variable | Effect |
+|---|---|
+| `WORKBUDDY_POOL=0` | Disables automatic selection and failover; the single active account is used exactly as before. The `_pool` tool still lists accounts. |
 
 ## Troubleshooting
 

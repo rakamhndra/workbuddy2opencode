@@ -30,6 +30,8 @@ jobs:
             echo "published=false" >> "$GITHUB_OUTPUT"
           fi
       - if: steps.check.outputs.published != 'true'
-        run: npm publish --provenance --access public
+        run: |
+          npm run build
+          npm publish --provenance --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

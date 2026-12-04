@@ -1,6 +1,6 @@
 {
   "name": "workbuddy2opencode",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Use WorkBuddy AI (international and CN) as a model provider inside opencode, with an account pool that picks the best account per request and fails over automatically.",
   "keywords": [
     "ai-sdk-provider",

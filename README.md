@@ -70,6 +70,27 @@ To load the CN provider as a second instance, pass its options in the array form
 For local development, clone the repository, run `npm install` and `npm run build`,
 then point the plugin entry at the folder path instead of the package name.
 
+### Install with a prompt
+
+If you use opencode as an agent, paste this prompt into a session and let it run
+the setup. The login step still needs you in the browser.
+
+```
+Install the WorkBuddy provider plugin in this opencode setup.
+
+1. Run `npm install -g workbuddy2opencode`.
+2. Add `"workbuddy2opencode"` to the `plugins` array in
+   `~/.config/opencode/opencode.json`. Keep the entries that are already there.
+3. Tell me when to restart opencode, then check that the plugin loaded.
+4. Run `opencode auth login workbuddy` and wait while I finish the browser
+   login. Do not print the token.
+5. Run `w2o doctor` and send one short test message with a WorkBuddy model, then
+   report what worked and what failed.
+```
+
+The prompt installs the same package as the manual steps above. Use it when you
+want the agent to edit the config and check the result for you.
+
 ### Providers
 
 | Provider | Endpoint | Browser login opens | Credential store |

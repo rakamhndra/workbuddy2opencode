@@ -1,0 +1,48 @@
+name: Bug report
+description: Something is broken or does not match the docs.
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do not paste access tokens, refresh tokens, or cookies. Redact them.
+  - type: input
+    id: version
+    attributes:
+      label: Package version
+      description: Output of `w2o version` or the version in package.json.
+      placeholder: 0.2.0
+    validations:
+      required: true
+  - type: input
+    id: opencode
+    attributes:
+      label: opencode version
+      description: Output of `opencode --version`.
+      placeholder: 2.4.3
+    validations:
+      required: true
+  - type: dropdown
+    id: region
+    attributes:
+      label: Region
+      options:
+        - International (workbuddy)
+        - CN (workbuddy-cn)
+        - Both
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The command you ran, the output, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: w2o doctor output
+      description: Run `w2o doctor` and paste the output (no secrets in it).
+      render: text

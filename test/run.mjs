@@ -17,6 +17,7 @@ const OFFLINE = [
   "errors.mjs",
   "pool.mjs",
   "failover.mjs",
+  "cli.mjs",
   "dsml.mjs",
   "sanitize.mjs",
   "growth.mjs",

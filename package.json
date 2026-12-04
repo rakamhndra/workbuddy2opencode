@@ -1,18 +1,25 @@
 {
-  "name": "opencode-workbuddy-connect",
-  "version": "0.1.0",
-  "description": "WorkBuddy AI provider plugin for opencode",
+  "name": "workbuddy2opencode",
+  "version": "0.2.0",
+  "description": "Use WorkBuddy AI (international and CN) as a model provider inside opencode, with an account pool that picks the best account per request and fails over automatically.",
   "keywords": [
     "ai-sdk-provider",
     "opencode",
     "opencode-plugin",
     "workbuddy",
-    "codebuddy"
+    "workbuddy-ai",
+    "codebuddy",
+    "llm",
+    "account-pool"
   ],
   "license": "MIT",
+  "author": "Raka Mahendra",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "bin": {
+    "w2o": "./dist/cli.js"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -22,8 +29,23 @@
   "files": [
     "dist",
     "README.md",
+    "README.zh-CN.md",
     "LICENSE"
   ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rakamhndra/workbuddy2opencode.git"
+  },
+  "homepage": "https://github.com/rakamhndra/workbuddy2opencode#readme",
+  "bugs": {
+    "url": "https://github.com/rakamhndra/workbuddy2opencode/issues"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json",
     "check": "tsc -p tsconfig.json --noEmit",
@@ -31,7 +53,8 @@
     "lint:fix": "biome check --write .",
     "format": "biome format --write .",
     "test": "npm run check && npm run lint && npm run build && node test/run.mjs",
-    "test:live": "npm run build && node test/live.mjs && node test/tools.mjs"
+    "test:live": "npm run build && node test/live.mjs && node test/tools.mjs",
+    "prepublishOnly": "npm test"
   },
   "devDependencies": {
     "@ai-sdk/provider": "3.0.8",

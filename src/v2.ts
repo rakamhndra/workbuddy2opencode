@@ -64,7 +64,7 @@ type V2Context = Plugin.Context;
 // `create*` export (createWorkBuddy) and lets our sdk/language hooks install
 // WorkBuddyLanguageModel (an AI SDK v3 language model). The bare package name
 // resolves from ~/.config/opencode/node_modules (the project symlink).
-const SDK_PACKAGE = "aisdk:opencode-workbuddy-connect";
+const SDK_PACKAGE = "aisdk:workbuddy2opencode";
 
 interface Region {
   moduleID: string;

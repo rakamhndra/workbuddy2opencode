@@ -6,6 +6,7 @@ import {
   pickAccount,
   rankAccounts,
   recordFailure,
+  resolvePoolAccounts,
   typeOfKind,
 } from "../dist/pool.js";
 
@@ -118,6 +119,47 @@ const acct = (id, remain, soonestExpiryMs = 0, tokenExp = 0) => ({
   check(s.accounts.a !== undefined, "merge keeps other accounts");
   applyQuota(s, "c", { remain: 0, soonestExpiryMs: 0 }, NOW);
   check(s.accounts.c.status === "out-of-credit", "zero quota marks out-of-credit");
+}
+// resolvePoolAccounts: credential connections only, and a "key" triple is split
+{
+  const ctx = {
+    integration: {
+      get: async () => ({
+        data: {
+          connections: [
+            { type: "credential", id: "k1", label: "Key account", method: "key" },
+            { type: "credential", id: "o1", label: "OAuth account", method: "oauth" },
+            { type: "env", name: "SOME_ENV" },
+          ],
+        },
+      }),
+      connection: {
+        resolve: async (c) =>
+          c.id === "k1"
+            ? { type: "key", key: "tok-1|uid-1|https://k.example" }
+            : {
+                type: "oauth",
+                access: "acc-2",
+                expires: 123,
+                metadata: { userID: "uid-2", baseUrl: "https://o.example" },
+              },
+      },
+    },
+  };
+  const accounts = await resolvePoolAccounts(ctx, "workbuddy");
+  check(accounts.length === 2, "env connections are skipped");
+  check(
+    accounts[0].token === "tok-1" &&
+      accounts[0].userID === "uid-1" &&
+      accounts[0].baseUrl === "https://k.example",
+    "key triple split into token/uid/base",
+  );
+  check(
+    accounts[1].token === "acc-2" &&
+      accounts[1].userID === "uid-2" &&
+      accounts[1].tokenExpiresAtMs === 123,
+    "oauth access token and metadata used",
+  );
 }
 
 if (fail) console.log(`\n${fail} failure(s)`);

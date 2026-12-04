@@ -203,16 +203,27 @@ export async function resolvePoolAccounts(
     if (conn?.type !== "credential") continue;
     const value = await integration.connection.resolve(raw).catch(() => undefined);
     if (!value) continue;
-    const token = value.key || value.access || "";
-    if (!token) continue;
     const meta = asRecord(value.metadata) ?? {};
+    // A "key" credential stores the pipe-joined `token|uid|base` triple in
+    // `key` (that is the form the key method accepts); split it the same way
+    // credentialToOptions does, so the pool reads a bare token.
+    let token = value.key || value.access || "";
+    let keyUid: string | undefined;
+    let keyBase: string | undefined;
+    if (value.key && (value.type === "key" || !value.access)) {
+      const [t, u, b] = value.key.split("|");
+      token = t || "";
+      keyUid = u || undefined;
+      keyBase = b || undefined;
+    }
+    if (!token) continue;
     out.push({
       credentialID: String(conn.id ?? ""),
       label: String(conn.label ?? conn.id ?? "account"),
       method: String(conn.method ?? value.type ?? ""),
       token,
-      userID: typeof meta.userID === "string" ? meta.userID : undefined,
-      baseUrl: typeof meta.baseUrl === "string" ? meta.baseUrl : undefined,
+      userID: (typeof meta.userID === "string" ? meta.userID : undefined) ?? keyUid,
+      baseUrl: (typeof meta.baseUrl === "string" ? meta.baseUrl : undefined) ?? keyBase,
       tokenExpiresAtMs: typeof value.expires === "number" ? value.expires : 0,
       remain: -1,
       soonestExpiryMs: 0,

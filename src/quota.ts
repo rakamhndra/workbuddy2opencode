@@ -1,4 +1,5 @@
 import {
+  baseUrlFor,
   chatHeaders,
   resolveWorkBuddyCredentials,
   type WorkBuddyCredentials,
@@ -175,6 +176,7 @@ export async function requestBilling(
   path: string,
   body: Record<string, unknown> | unknown[] | undefined,
   headers: Record<string, string>,
+  baseUrl?: string,
 ): Promise<{
   status: number;
   code: number;
@@ -182,7 +184,10 @@ export async function requestBilling(
   data: Record<string, unknown>;
   base: string;
 }> {
-  const base = cred.domain ? `https://${cred.domain}` : "";
+  // `baseUrl` is supplied by callers that resolved the credential from a raw
+  // token (pool selection): that path has no `domain`, but the base URL is
+  // known from the account, so prefer it over the domain-derived default.
+  const base = baseUrl || (cred.domain ? `https://${cred.domain}` : "");
   if (!base) throw new Error("no base URL for this region");
   const response = await fetch(`${base}${path}`, {
     method,
@@ -218,7 +223,14 @@ async function postBilling(
   path: string,
   body: Record<string, unknown>,
 ) {
-  return requestBilling(cred, "POST", path, body, billingHeaders(cred, options));
+  return requestBilling(
+    cred,
+    "POST",
+    path,
+    body,
+    billingHeaders(cred, options),
+    baseUrlFor(cred, options),
+  );
 }
 
 async function activityRequest(
@@ -228,7 +240,14 @@ async function activityRequest(
   path: string,
   body?: Record<string, unknown>,
 ) {
-  return requestBilling(cred, method, path, body, activityHeaders(cred, options));
+  return requestBilling(
+    cred,
+    method,
+    path,
+    body,
+    activityHeaders(cred, options),
+    baseUrlFor(cred, options),
+  );
 }
 
 /**

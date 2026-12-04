@@ -1,0 +1,12 @@
+workbuddy2opencode
+Copyright (c) 2026 Raka Mahendra
+
+This project is a fork of opencode-workbuddy-connect by leezone
+(https://github.com/leezone/opencode-workbuddy-connect), released under the MIT
+License.
+
+The provider integration, model discovery, billing tools, and growth tools
+originate in that project. The account pool, the w2o command, and the
+repository packaging were added here.
+
+Both projects are distributed under the MIT License. See LICENSE.

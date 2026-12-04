@@ -8,7 +8,7 @@
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { configDir, resolveWorkBuddyCredentials, type WorkBuddyProviderOptions } from "./auth.js";
-import { WORKBUDDY_INTL_BASE, type WBRegion } from "./constants.js";
+import { type WBRegion, WORKBUDDY_INTL_BASE } from "./constants.js";
 import { loadState } from "./pool.js";
 import { fetchQuota, formatQuota } from "./quota.js";
 
